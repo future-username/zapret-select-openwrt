@@ -89,10 +89,11 @@ return view.extend({
         option = section.option(form.MultiValue, 'builtin', 'Встроенные списки');
         option.value('discord', 'Discord');
         option.value('youtube', 'YouTube');
-        option = section.option(form.MultiValue, 'rule_list', 'Пользовательские списки',
-            'Создайте список выше, сохраните настройки и выберите его в нужной стратегии.');
-        uci.sections('zapret_select', 'rules').forEach(row =>
-            option.value(row['.name'], row.label || row['.name']));
+        const ruleLists = uci.sections('zapret_select', 'rules');
+        if (ruleLists.length) {
+            option = section.option(form.MultiValue, 'rule_list', 'Пользовательские списки');
+            ruleLists.forEach(row => option.value(row['.name'], row.label || row['.name']));
+        }
         option = section.option(form.ListValue, 'source', 'Источник');
         option.value('manual', 'Свои параметры nfqws2');
         option.value('flowseal', 'Пресет Flowseal');
