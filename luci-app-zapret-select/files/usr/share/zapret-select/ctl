@@ -13,26 +13,51 @@ get() { uci -q get "zapret_select.main.$1"; }
 fail() { printf '%s\n' "$*" >&2; return 1; }
 date_now() { date '+%Y-%m-%d %H:%M:%S %Z'; }
 
+lua_bundle() {
+    local lib
+    for lib in zapret-lib.lua zapret-antidpi.lua zapret-auto.lua; do
+        [ -f "$1/$lib" ] || [ -f "$1/$lib.gz" ] || return 1
+    done
+}
+
 engine_settings() {
-    ZS_ENGINE="$(get engine || command -v nfqws2 || true)"
+    local path engine_dir preferred
+    ZS_ENGINE="$(get engine || true)"
     if [ -z "$ZS_ENGINE" ]; then
-        for path in /opt/zapret2/nfq2/nfqws2 /opt/zapret2/nfqws2 /opt/zapret/nfq2/nfqws2; do
-            [ -x "$path" ] && { ZS_ENGINE="$path"; break; }
+        for path in "$(command -v nfqws2 || true)" /usr/bin/nfqws2 /usr/sbin/nfqws2 \
+            /usr/libexec/zaprett/nfqws2 /usr/libexec/zapret2/nfqws2 /opt/usr/bin/nfqws2 \
+            /opt/zapret2/nfq2/nfqws2 /opt/zapret2/nfqws2 /opt/zapret/nfq2/nfqws2; do
+            [ -f "$path" ] && [ -x "$path" ] && { ZS_ENGINE="$path"; break; }
         done
     fi
-    [ -x "$ZS_ENGINE" ] || { fail "Укажите путь к установленному nfqws2."; return 1; }
+    if [ -z "$ZS_ENGINE" ]; then
+        fail "На роутере не найден nfqws2. Установите движок zapret2 с Lua-библиотеками или задайте его путь в «Общих настройках»."
+        return 1
+    fi
+    if [ ! -f "$ZS_ENGINE" ] || [ ! -x "$ZS_ENGINE" ]; then
+        fail "Бинарник nfqws2 недоступен по указанному пути: $ZS_ENGINE"
+        return 1
+    fi
+
     ZS_LUA_DIR="$(get lua_dir || true)"
     if [ -z "$ZS_LUA_DIR" ]; then
-        for path in /opt/zapret2/lua /opt/zapret/lua /usr/share/zapret2/lua /usr/share/zapret/lua; do
-            [ -f "$path/zapret-lib.lua" ] && { ZS_LUA_DIR="$path"; break; }
+        engine_dir="$(dirname "$ZS_ENGINE")"
+        case "$ZS_ENGINE" in
+            /usr/libexec/zaprett/*) preferred=/usr/share/zaprett/lua ;;
+            /usr/bin/*|/usr/sbin/*) preferred=/etc/nfqws2/lua ;;
+            /opt/usr/bin/*) preferred=/opt/etc/nfqws2/lua ;;
+            *) preferred="$(dirname "$engine_dir")/lua" ;;
+        esac
+        for path in "$preferred" "$engine_dir/lua" "$(dirname "$engine_dir")/lua" \
+            /etc/nfqws2/lua /opt/etc/nfqws2/lua /usr/share/zaprett/lua /usr/share/zapret2/lua \
+            /opt/zapret2/lua /opt/zapret/lua /usr/share/zapret/lua; do
+            lua_bundle "$path" && { ZS_LUA_DIR="$path"; break; }
         done
     fi
-    for lib in zapret-lib.lua zapret-antidpi.lua zapret-auto.lua; do
-        [ -n "$ZS_LUA_DIR" ] && [ -f "$ZS_LUA_DIR/$lib" ] || {
-            fail "Укажите каталог Lua из той же сборки zapret2. Отсутствует $lib."
-            return 1
-        }
-    done
+    if [ -z "$ZS_LUA_DIR" ] || ! lua_bundle "$ZS_LUA_DIR"; then
+        fail "Найден $ZS_ENGINE. Укажите каталог Lua из той же сборки с zapret-lib.lua, zapret-antidpi.lua и zapret-auto.lua."
+        return 1
+    fi
     export ZS_ENGINE ZS_LUA_DIR
 }
 
