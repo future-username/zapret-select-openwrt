@@ -1,0 +1,2 @@
+#!/bin/sh
+lua /usr/share/zapret-select/migrate-scope.lua

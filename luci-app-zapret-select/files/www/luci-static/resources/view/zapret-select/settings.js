@@ -44,13 +44,9 @@ return view.extend({
     render(data) {
         const catalog = data[1].presets || {};
         const map = new form.Map('zapret_select', 'Zapret Select');
-        let section = map.section(form.NamedSection, 'main', 'settings', 'Выбор трафика');
+        let section = map.section(form.NamedSection, 'main', 'settings', 'Общие настройки');
         let option = section.option(form.Flag, 'enabled', 'Включить обработку');
         option.rmempty = false;
-        targetOption(section, targetHint);
-        option = section.option(form.MultiValue, 'builtin', 'Встроенные списки');
-        option.value('discord', 'Discord');
-        option.value('youtube', 'YouTube');
         option = section.option(form.DynamicList, 'probe', 'URL для проверки',
             'Введите HTTP/HTTPS-адреса выбранных ресурсов. Для видео укажите также адрес CDN, если он известен.');
         option.placeholder = 'https://www.youtube.com/generate_204';
@@ -76,9 +72,6 @@ return view.extend({
         section.addremove = true;
         option = section.option(form.Value, 'label', 'Название списка');
         option.rmempty = false;
-        option = section.option(form.Flag, 'enabled', 'Использовать список');
-        option.default = '1';
-        option.rmempty = false;
         targetOption(section, targetHint);
 
         section = map.section(form.TypedSection, 'strategy', 'Стратегии',
@@ -92,6 +85,14 @@ return view.extend({
         option = section.option(form.Flag, 'check', 'Проверять доступность');
         option.default = '1';
         option.rmempty = false;
+        targetOption(section, targetHint);
+        option = section.option(form.MultiValue, 'builtin', 'Встроенные списки');
+        option.value('discord', 'Discord');
+        option.value('youtube', 'YouTube');
+        option = section.option(form.MultiValue, 'rule_list', 'Пользовательские списки',
+            'Создайте список выше, сохраните настройки и выберите его в нужной стратегии.');
+        uci.sections('zapret_select', 'rules').forEach(row =>
+            option.value(row['.name'], row.label || row['.name']));
         option = section.option(form.ListValue, 'source', 'Источник');
         option.value('manual', 'Свои параметры nfqws2');
         option.value('flowseal', 'Пресет Flowseal');
@@ -102,7 +103,7 @@ return view.extend({
         Object.keys(catalog).forEach(id => option.value(id, catalog[id]));
         option.depends('source', 'flowseal');
         option = section.option(form.TextValue, 'arguments', 'Параметры nfqws2',
-            'Для разделения профилей используйте --new. Домены и IP берутся из раздела «Выбор трафика».');
+            'Для разделения профилей используйте --new.');
         option.depends('source', 'manual');
         option.rows = 5;
         option.monospace = true;

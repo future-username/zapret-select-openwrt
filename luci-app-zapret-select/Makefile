@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-zapret-select
-PKG_VERSION:=0.1.0
+PKG_VERSION:=0.2.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=future-username
 
@@ -37,6 +37,7 @@ define Package/luci-app-zapret-select/install
 	$(CP) ./files/. $(1)/
 	chmod 0600 $(1)/etc/config/zapret_select
 	chmod 0755 $(1)/etc/init.d/zapret-select $(1)/etc/uci-defaults/90-zapret-select \
+		$(1)/etc/uci-defaults/91-zapret-select-scope \
 		$(1)/usr/libexec/rpcd/zapret-select $(1)/usr/share/zapret-select/ctl $(1)/usr/share/zapret-select/runner
 endef
 

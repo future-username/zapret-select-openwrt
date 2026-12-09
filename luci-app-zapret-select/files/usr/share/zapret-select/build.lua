@@ -85,8 +85,10 @@ elseif not probe then
 end
 
 local rules = empty_scope()
-scope.read_rules(config.targets or "", rules)
-for _, id in ipairs(as_list(config.builtin)) do
+local selected_lists = {}
+for _, id in ipairs(as_list(s and s.rule_list)) do selected_lists[id] = true end
+scope.read_rules(s and s.targets or "", rules)
+for _, id in ipairs(as_list(s and s.builtin)) do
     local fallback = assert(builtins[id], "unknown built-in list: " .. id)
     local file = io.open(state .. "lists/" .. id, "rb")
     if file then
@@ -98,10 +100,10 @@ for _, id in ipairs(as_list(config.builtin)) do
     end
 end
 uci:foreach(package, "rules", function(row)
-    if row.enabled ~= "0" then scope.read_rules(row.targets or "", rules) end
+    if selected_lists[row[".name"]] then scope.read_rules(row.targets or "", rules) end
 end)
 local domains = next(rules.exact) or next(rules.suffix) or #rules.keyword > 0 or #rules.regex > 0
-assert(domains or #rules.ip > 0, "select at least one destination")
+assert(not s or domains or #rules.ip > 0, "Добавьте назначения в секции стратегии.")
 assert(#rules.ip <= 2048 and #rules.keyword <= 128, "too many networks or keywords")
 
 local function lua_literal(value)
