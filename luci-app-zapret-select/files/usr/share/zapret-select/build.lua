@@ -163,6 +163,18 @@ if s then
     else
         parsed = strategy.parse(s.arguments or "", false)
     end
+    if not probe and s.youtube_tcp == "1" then
+        local fallback = {
+            "--name=YouTube_TCP_fallback",
+            "--filter-udp=443",
+            "--hostlist-domains=youtube.com,googlevideo.com,youtube-nocookie.com,youtubei.googleapis.com",
+            "--payload=quic_initial",
+            "--lua-desync=zs_drop",
+            "--new"
+        }
+        for _, param in ipairs(fallback) do args[#args + 1] = param end
+        parsed.functions.drop = true
+    end
     for name in pairs(parsed.functions) do guards[#guards + 1] = "zs_guard(" .. ("%q"):format(name) .. ")" end
     for _, param in ipairs(parsed.args) do args[#args + 1] = param end
     for port in pairs(parsed.tcp) do tcp[port] = true end

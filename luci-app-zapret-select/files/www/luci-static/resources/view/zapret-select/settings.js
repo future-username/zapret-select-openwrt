@@ -91,6 +91,9 @@ return view.extend({
         option = section.option(form.MultiValue, 'builtin', 'Встроенные списки');
         option.value('discord', 'Discord');
         option.value('youtube', 'YouTube');
+        option = section.option(form.Flag, 'youtube_tcp', 'YouTube по TCP',
+            'Для выбранных доменов YouTube роутер блокирует начало QUIC-соединения, чтобы клиент перешёл на TCP.');
+        option.rmempty = true;
         const ruleLists = uci.sections('zapret_select', 'rules');
         if (ruleLists.length) {
             option = section.option(form.MultiValue, 'rule_list', 'Пользовательские списки');
