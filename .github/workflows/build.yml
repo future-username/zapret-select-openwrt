@@ -1,0 +1,87 @@
+name: Build OpenWrt APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify OpenWrt SDK
+        shell: bash
+        run: |
+          sdk=openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/$sdk" -o "$RUNNER_TEMP/$sdk"
+          echo "1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc  $RUNNER_TEMP/$sdk" | sha256sum -c
+          mkdir "$RUNNER_TEMP/sdk"
+          tar --zstd -xf "$RUNNER_TEMP/$sdk" -C "$RUNNER_TEMP/sdk" --strip-components=1
+      - name: Build architecture-independent package
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/sdk"
+          sed -e 's,https://git.openwrt.org/feed/,https://github.com/openwrt/,' \
+              -e 's,https://git.openwrt.org/openwrt/,https://github.com/openwrt/,' feeds.conf.default > feeds.conf
+          printf 'src-link zapret_select %s\n' "$GITHUB_WORKSPACE" >> feeds.conf
+          ./scripts/feeds update -a
+          ./scripts/feeds install -p zapret_select luci-app-zapret-select
+          printf 'CONFIG_PACKAGE_luci-app-zapret-select=m\n' >> .config
+          make defconfig
+          grep -qx 'CONFIG_PACKAGE_luci-app-zapret-select=m' .config
+          make package/luci-app-zapret-select/compile V=s
+          mapfile -t apks < <(find bin/packages -type f -name 'luci-app-zapret-select-*.apk')
+          test "${#apks[@]}" -eq 1
+          staging_dir/host/bin/apk adbdump "${apks[0]}" | grep -Eq '^ +arch: noarch'
+          cp "${apks[0]}" "$RUNNER_TEMP/dist/"
+          cd "$RUNNER_TEMP/dist"
+          sha256sum -- *.apk > SHA256SUMS
+      - name: Upload package and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: zapret-select-openwrt-25.12
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: zapret-select-openwrt-25.12
+          path: dist
+      - name: Publish new package version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="$(sed -n 's/^PKG_VERSION:=//p' luci-app-zapret-select/Makefile)"
+          release="$(sed -n 's/^PKG_RELEASE:=//p' luci-app-zapret-select/Makefile)"
+          tag="v$version-r$release"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          gh release create "$tag" dist/*.apk dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "Zapret Select $version-r$release" \
+            --notes "Architecture-independent LuCI package for OpenWrt 25.12.x. Requires a separate nfqws2 installation. Verify the SHA256SUMS file before installing."

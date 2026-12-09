@@ -1,0 +1,304 @@
+#!/bin/sh
+set -u
+umask 022
+base=/usr/share/zapret-select
+run=/tmp/zapret-select
+store=/etc/zapret-select/flowseal
+init=/etc/init.d/zapret-select
+api=https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest
+root=https://github.com/Flowseal/zapret-discord-youtube/releases/download
+mkdir -p "$run" || exit 1
+
+get() { uci -q get "zapret_select.main.$1"; }
+fail() { printf '%s\n' "$*" >&2; return 1; }
+date_now() { date '+%Y-%m-%d %H:%M:%S %Z'; }
+
+engine_settings() {
+    ZS_ENGINE="$(get engine || command -v nfqws2 || true)"
+    if [ -z "$ZS_ENGINE" ]; then
+        for path in /opt/zapret2/nfq2/nfqws2 /opt/zapret2/nfqws2 /opt/zapret/nfq2/nfqws2; do
+            [ -x "$path" ] && { ZS_ENGINE="$path"; break; }
+        done
+    fi
+    [ -x "$ZS_ENGINE" ] || { fail "Укажите путь к установленному nfqws2."; return 1; }
+    ZS_LUA_DIR="$(get lua_dir || true)"
+    if [ -z "$ZS_LUA_DIR" ]; then
+        for path in /opt/zapret2/lua /opt/zapret/lua /usr/share/zapret2/lua /usr/share/zapret/lua; do
+            [ -f "$path/zapret-lib.lua" ] && { ZS_LUA_DIR="$path"; break; }
+        done
+    fi
+    for lib in zapret-lib.lua zapret-antidpi.lua zapret-auto.lua; do
+        [ -n "$ZS_LUA_DIR" ] && [ -f "$ZS_LUA_DIR/$lib" ] || {
+            fail "Укажите каталог Lua из той же сборки zapret2. Отсутствует $lib."
+            return 1
+        }
+    done
+    export ZS_ENGINE ZS_LUA_DIR
+}
+
+wan_devices() {
+    local names net status
+    names="$(get devices || true)"
+    if [ -n "$names" ]; then printf '%s\n' "$names"; return; fi
+    for net in wan wan6; do
+        status="$(ubus call "network.interface.$net" status 2>/dev/null)" || continue
+        printf '%s' "$status" | jsonfilter -e '@.l3_device'
+    done | sort -u | tr '\n' ' '
+}
+
+queue_open() {
+    awk -v q="$1" -v pid="${2:-}" '$1 == q && (!pid || $2 == pid) {found=1} END {exit !found}' \
+        /proc/net/netfilter/nfnetlink_queue 2>/dev/null
+}
+
+wait_queue() {
+    local tries=0 pid
+    while [ "$tries" -lt 5 ]; do
+        if [ -n "${2:-}" ]; then
+            pid="$(cat "$2" 2>/dev/null || true)"
+            [ -n "$pid" ] && queue_open "$1" "$pid" && return 0
+        else
+            queue_open "$1" && return 0
+        fi
+        sleep 1
+        tries=$((tries + 1))
+    done
+    fail "Очередь NFQUEUE $1 не открылась."
+}
+
+prepare() {
+    local release dir
+    [ "$(get enabled || true)" = 1 ] || return 0
+    if [ "$(uci -q get firewall.@defaults[0].flow_offloading)" = 1 ] ||
+       [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = 1 ]; then
+        fail "Отключите flow offloading в настройках межсетевого экрана и примените их."
+        return 1
+    fi
+    engine_settings || return 1
+    release="$(cat "$store/current" 2>/dev/null || true)"
+    if [ "$1" = pinned ] && [ -s "$store/applied" ]; then
+        release="$(cat "$store/applied")"
+    fi
+    dir="$(mktemp -d "$run/live.XXXXXX")" || return 1
+    chmod 755 "$dir"
+    if lua "$base/build.lua" live "$dir" "$release" "" "$(wan_devices)" >&2 &&
+       nft -c -f "$dir/rules.nft" >&2 &&
+       "$base/runner" validate "$dir" >&2; then
+        printf '%s\n' "$dir"
+    else
+        rm -rf "$dir"
+        return 1
+    fi
+}
+
+apply() {
+    local old dir previous
+    old="$(cat "$run/live" 2>/dev/null || true)"
+    dir="$(prepare "$1")" || return 1
+    if [ -z "$dir" ]; then
+        "$init" stop && "$init" start || return 1
+        printf 'Обработка трафика выключена.\n'
+        return
+    fi
+    if queue_open 338 && ! "$init" running >/dev/null 2>&1; then
+        rm -rf "$dir"
+        fail "Очередь 338 занята другим процессом."
+        return 1
+    fi
+    if "$init" start "$dir" && wait_queue 338 "$dir/pid"; then
+        mkdir -p "$store" || return 1
+        if ! cmp -s "$dir/release" "$store/applied"; then
+            cp "$dir/release" "$store/.applied" && mv -f "$store/.applied" "$store/applied" || return 1
+        fi
+        printf 'Активная стратегия: %s\n' "$(cat "$dir/label")"
+        for previous in "$run"/live.*; do
+            [ -d "$previous" ] && [ "$previous" != "$dir" ] && rm -rf "$previous"
+        done
+        return 0
+    fi
+    if [ -n "$old" ] && [ -f "$old/arguments" ]; then
+        "$init" start "$old"
+    else
+        "$init" stop
+    fi
+    rm -rf "$dir"
+    fail "Не удалось запустить новую стратегию."
+}
+
+download() {
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 12 --max-time 100 --max-filesize "$3" --output "$2" "$1"
+}
+
+refresh() {
+    local tag digest archive expected old pinned dir stage
+    download "$api" "$job/release.json" 262144 || return 1
+    tag="$(jsonfilter -i "$job/release.json" -e '@.tag_name')"
+    case "$tag" in ''|*[!0-9A-Za-z._-]*|.*|*..*) fail "Некорректный тег релиза."; return 1;; esac
+    old="$(cat "$store/current" 2>/dev/null || true)"
+    if [ "$old" = "$tag" ] && [ -s "$store/$tag/catalog" ]; then
+        printf 'Flowseal %s уже загружен.\n' "$tag"
+        return
+    fi
+    archive="zapret-discord-youtube-$tag.tar.gz"
+    digest="$(jsonfilter -i "$job/release.json" -e "@.assets[@.name='$archive'].digest")"
+    expected="${digest#sha256:}"
+    if [ "$expected" = "$digest" ] || [ "${#expected}" != 64 ] ||
+       ! printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$'; then
+        fail "У релиза $tag нет SHA-256 для архива tar.gz."
+        return 1
+    fi
+    download "$root/$tag/$archive" "$job/flowseal.tar.gz" 4194304 || return 1
+    printf '%s  %s\n' "$expected" "$job/flowseal.tar.gz" | sha256sum -c - || return 1
+    tar -tzf "$job/flowseal.tar.gz" > "$job/members" || return 1
+    mkdir -p "$store" || return 1
+    stage="$(mktemp -d "$store/.release.XXXXXX")" || return 1
+    chmod 755 "$stage"
+    if ! mkdir "$stage/bin" "$stage/lists" "$stage/profiles" ||
+       ! lua "$base/import.lua" "$stage" "$job/flowseal.tar.gz" "$job/members" "zapret-discord-youtube-$tag"; then
+        rm -rf "$stage"
+        return 1
+    fi
+    if [ ! -e "$store/$tag" ]; then
+        mv "$stage" "$store/$tag" || { rm -rf "$stage"; return 1; }
+    else
+        rm -rf "$stage"
+    fi
+    printf '%s\n' "$tag" > "$store/.current" && mv -f "$store/.current" "$store/current" || return 1
+    pinned="$(cat "$store/applied" 2>/dev/null || true)"
+    for dir in "$store"/*/; do
+        [ -d "$dir" ] || continue
+        [ "$dir" = "$store/$tag/" ] || [ "$dir" = "$store/$pinned/" ] || rm -rf "$dir"
+    done
+    printf 'Flowseal %s. Импортировано пресетов: %s.\n' "$tag" "$(wc -l < "$store/$tag/catalog")"
+}
+
+refresh_lists() {
+    local dir=/etc/zapret-select/lists id rc=0
+    mkdir -p "$dir" || return 1
+    for id in discord youtube; do
+        if download "https://github.com/ushan0v/forkop-lists/releases/latest/download/$id.json" \
+                "$job/forkop.json" 262144 &&
+            ucode "$base/forkop.uc" "$job/forkop.json" > "$job/forkop.txt" &&
+            [ -s "$job/forkop.txt" ] && lua "$base/build.lua" list "$job/forkop.txt"; then
+            if ! cmp -s "$job/forkop.txt" "$dir/$id"; then
+                cp "$job/forkop.txt" "$dir/.new" && mv -f "$dir/.new" "$dir/$id" || { rc=1; continue; }
+            fi
+            printf 'Список Forkop %s загружен.\n' "$id"
+        else
+            printf 'Не удалось обновить список Forkop %s.\n' "$id" >&2
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
+probe_urls() {
+    local url result code status
+    while IFS= read -r url; do
+        [ -n "$url" ] || continue
+        code=0
+        result="$(curl -q --silent --show-error --noproxy '*' --proto '=http,https' \
+            --http1.1 --local-port 26700-26799 --connect-timeout 5 --max-time 8 \
+            --max-filesize 1048576 --range 0-4095 --output /dev/null \
+            --write-out 'HTTP %{http_code}, %{time_total} с, %{remote_ip}' --url "$url" 2>"$job/curl.err")" || code=$?
+        case "$result" in
+            "HTTP 2"*|"HTTP 3"*)
+                if [ "$code" = 0 ] || [ "$code" = 63 ]; then status=OK; else status=FAIL; fi ;;
+            *) status=FAIL ;;
+        esac
+        printf '  %s  %s  %s\n' "$status" "$url" "$result"
+        if [ "$status" = FAIL ] && [ -s "$job/curl.err" ]; then cat "$job/curl.err"; fi
+    done < "$job/urls"
+}
+
+clear_probe() {
+    if [ -n "${probe_pid:-}" ]; then
+        kill "$probe_pid" 2>/dev/null || true
+        wait "$probe_pid" 2>/dev/null || true
+        probe_pid=
+    fi
+    if [ -n "${probe_table:-}" ]; then
+        nft delete table inet zapret_select_probe 2>/dev/null || true
+        probe_table=
+    fi
+}
+
+test_profiles() {
+    local release devices section build
+    engine_settings || return 1
+    ZS_UCI_DIR="$job/config"
+    mkdir "$ZS_UCI_DIR" && cp /etc/config/zapret_select "$ZS_UCI_DIR/zapret_select" || return 1
+    export ZS_UCI_DIR
+    release="$(cat "$store/current" 2>/dev/null || true)"
+    devices="$(wan_devices)"
+    lua "$base/build.lua" jobs "$job" "$release" "" "" || return 1
+    if ! grep -q '^http' "$job/urls"; then
+        printf 'Добавьте URL на странице LuCI для проверки стратегий.\n'
+        return 0
+    fi
+    if queue_open 339; then fail "Очередь проверки 339 занята."; return 1; fi
+    build="$job/probe"
+    mkdir "$build" || return 1
+    lua "$base/build.lua" probe "$build" "$release" "" "$devices" || return 1
+    nft -f "$build/rules.nft" || return 1
+    probe_table=1
+    printf '\nКонтроль без стратегии\n'
+    probe_urls
+    clear_probe
+    while IFS= read -r section; do
+        [ -n "$section" ] || continue
+        printf '\nСекция %s\n' "$section"
+        if ! lua "$base/build.lua" probe "$build" "$release" "$section" "$devices"; then continue; fi
+        printf '%s\n' "$(cat "$build/label")"
+        if ! "$base/runner" validate "$build" > "$job/engine.log" 2>&1; then
+            tail -n 12 "$job/engine.log"
+            continue
+        fi
+        "$base/runner" probe "$build" > "$job/engine.log" 2>&1 9>&- &
+        probe_pid=$!
+        if wait_queue 339 && kill -0 "$probe_pid" 2>/dev/null && nft -f "$build/rules.nft"; then
+            probe_table=1
+            probe_urls
+        else
+            tail -n 12 "$job/engine.log"
+        fi
+        clear_probe
+    done < "$job/jobs"
+}
+
+case "${1:-}" in
+    prepare) prepare "${2:-pinned}"; exit $? ;;
+    apply|runtime|test|update|daily) action="$1" ;;
+    *) fail "Используйте apply, runtime, update, test или daily."; exit 2 ;;
+esac
+exec 9>"$run/lock"
+case "$action" in
+    apply|runtime) flock -w 2500 9 || exit 1 ;;
+    *) if ! flock -n 9; then fail "Уже выполняется другая операция."; exit 1; fi ;;
+esac
+if [ "$action" = daily ] && [ "$(get daily || true)" = 0 ]; then exit 0; fi
+job="$(mktemp -d "$run/job.XXXXXX")" || exit 1
+chmod 755 "$job"
+trap 'clear_probe; rm -rf "$job"' EXIT
+trap 'exit 130' INT TERM
+log="$run/$action.log"
+exec > "$log" 2>&1
+printf '[%s] %s\n' "$(date_now)" "$action"
+rc=0
+case "$action" in
+    apply) apply latest || rc=1 ;;
+    runtime) apply pinned || rc=1 ;;
+    test) test_profiles || rc=1 ;;
+    update)
+        refresh || rc=1
+        refresh_lists || rc=1
+        ;;
+    daily)
+        refresh || rc=1
+        refresh_lists || rc=1
+        test_profiles || rc=1
+        ;;
+esac
+printf '[%s] Завершено, код %s\n' "$(date_now)" "$rc"
+exit "$rc"

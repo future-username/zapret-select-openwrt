@@ -1,0 +1,54 @@
+#!/bin/sh
+base=/usr/share/zapret-select
+run=/tmp/zapret-select
+store=/etc/zapret-select/flowseal
+. /usr/share/libubox/jshn.sh
+
+case "$1" in
+    list)
+        printf '%s\n' '{"status":{},"test":{},"update":{},"apply":{}}'
+        ;;
+    call)
+        mkdir -p "$run" || exit 1
+        json_init
+        case "$2" in
+            status)
+                release="$(cat "$store/current" 2>/dev/null)"
+                live="$(cat "$run/live" 2>/dev/null)"
+                label=
+                if /etc/init.d/zapret-select running >/dev/null 2>&1 && [ -n "$live" ] &&
+                    awk '$1 == 338 {ok=1} END {exit !ok}' /proc/net/netfilter/nfnetlink_queue 2>/dev/null; then
+                    label="$(cat "$live/label" 2>/dev/null)"
+                fi
+                json_add_string active "$label"
+                json_add_string release "$release"
+                json_add_object presets
+                if [ -n "$release" ] && [ -f "$store/$release/catalog" ]; then
+                    tab="$(printf '\t')"
+                    while IFS="$tab" read -r key name; do
+                        [ -n "$key" ] && json_add_string "$key" "$name"
+                    done < "$store/$release/catalog"
+                fi
+                json_close_object
+                if flock -n "$run/lock" true; then json_add_boolean busy 0; else json_add_boolean busy 1; fi
+                json_add_object logs
+                for action in apply runtime update test daily; do
+                    [ -f "$run/$action.log" ] || continue
+                    json_add_string "$action" "$(tail -c 8192 "$run/$action.log")"
+                done
+                json_close_object
+                ;;
+            apply|test|update)
+                if flock -n "$run/lock" true; then
+                    "$base/ctl" "$2" </dev/null >/dev/null 2>&1 &
+                    json_add_boolean accepted 1
+                else
+                    json_add_boolean accepted 0
+                fi
+                ;;
+            *) exit 1 ;;
+        esac
+        json_dump
+        ;;
+    *) exit 1 ;;
+esac

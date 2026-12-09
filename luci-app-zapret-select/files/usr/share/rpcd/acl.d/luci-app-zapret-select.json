@@ -1,0 +1,13 @@
+{
+  "luci-app-zapret-select": {
+    "description": "LuCI access to Zapret Select",
+    "read": {
+      "ubus": { "zapret-select": ["status"] },
+      "uci": ["zapret_select"]
+    },
+    "write": {
+      "ubus": { "zapret-select": ["apply", "test", "update"] },
+      "uci": ["zapret_select"]
+    }
+  }
+}

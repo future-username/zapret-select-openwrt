@@ -1,0 +1,8 @@
+{
+  "admin/services/zapret-select": {
+    "title": "Zapret Select",
+    "order": 55,
+    "action": { "type": "view", "path": "zapret-select/settings" },
+    "depends": { "acl": ["luci-app-zapret-select"], "uci": { "zapret_select": true } }
+  }
+}

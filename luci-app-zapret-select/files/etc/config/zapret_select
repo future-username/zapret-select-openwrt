@@ -1,0 +1,10 @@
+config settings 'main'
+	option enabled '0'
+	option daily '1'
+
+config strategy 'basic'
+	option label 'Базовая'
+	option active '1'
+	option check '1'
+	option source 'manual'
+	option arguments '--filter-tcp=80,443 --payload=tls_client_hello,http_req --lua-desync=multisplit:pos=1,midsld --new --filter-udp=443 --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=3'

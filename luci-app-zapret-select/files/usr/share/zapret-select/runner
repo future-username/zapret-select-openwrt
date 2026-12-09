@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+mode="$1"
+dir="$2"
+engine="$(cat "$dir/engine")"
+set --
+while IFS= read -r argument; do
+    set -- "$@" "$argument"
+done < "$dir/arguments"
+case "$mode" in
+    validate)
+        "$engine" --dry-run "$@"
+        exec "$engine" --intercept=0 "$@"
+        ;;
+    live)
+        nft -f "$dir/rules.nft"
+        printf '%s\n' "$$" > "$dir/pid"
+        printf '%s\n' "$dir" > /tmp/zapret-select/live
+        exec "$engine" "$@"
+        ;;
+    probe)
+        exec "$engine" "$@"
+        ;;
+esac
+exit 2
