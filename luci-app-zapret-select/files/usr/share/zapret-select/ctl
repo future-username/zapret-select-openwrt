@@ -194,7 +194,7 @@ refresh_lists() {
 }
 
 probe_urls() {
-    local url result code status
+    local url result code status failed=0
     while IFS= read -r url; do
         [ -n "$url" ] || continue
         code=0
@@ -207,9 +207,14 @@ probe_urls() {
                 if [ "$code" = 0 ] || [ "$code" = 63 ]; then status=OK; else status=FAIL; fi ;;
             *) status=FAIL ;;
         esac
+        if [ "$action" = auto ]; then
+            case "$result" in "HTTP 2"*) ;; *) status=FAIL ;; esac
+        fi
         printf '  %s  %s  %s\n' "$status" "$url" "$result"
+        [ "$status" = OK ] || failed=1
         if [ "$status" = FAIL ] && [ -s "$job/curl.err" ]; then cat "$job/curl.err"; fi
     done < "$job/urls"
+    return "$failed"
 }
 
 clear_probe() {
@@ -225,14 +230,25 @@ clear_probe() {
 }
 
 test_profiles() {
-    local release devices section build
+    local release devices section build mode=probe baseline=0
     engine_settings || return 1
     ZS_UCI_DIR="$job/config"
     mkdir "$ZS_UCI_DIR" && cp /etc/config/zapret_select "$ZS_UCI_DIR/zapret_select" || return 1
     export ZS_UCI_DIR
     release="$(cat "$store/current" 2>/dev/null || true)"
     devices="$(wan_devices)"
-    lua "$base/build.lua" jobs "$job" "$release" "" "" || return 1
+    if [ "$action" = auto ]; then
+        mode=auto
+        if [ -z "$release" ] || [ ! -s "$store/$release/catalog" ]; then
+            refresh || return 1
+            release="$(cat "$store/current")"
+        fi
+        cut -f1 "$store/$release/catalog" > "$job/jobs" || return 1
+        printf '%s\n' 'https://www.youtube.com/generate_204' 'https://discord.com/api/v10/gateway' > "$job/urls"
+        : > "$job/passed"
+    else
+        lua "$base/build.lua" jobs "$job" "$release" "" "" || return 1
+    fi
     if ! grep -q '^http' "$job/urls"; then
         printf 'Добавьте URL на странице LuCI для проверки стратегий.\n'
         return 0
@@ -240,16 +256,16 @@ test_profiles() {
     if queue_open 339; then fail "Очередь проверки 339 занята."; return 1; fi
     build="$job/probe"
     mkdir "$build" || return 1
-    lua "$base/build.lua" probe "$build" "$release" "" "$devices" || return 1
+    lua "$base/build.lua" "$mode" "$build" "$release" "" "$devices" || return 1
     nft -f "$build/rules.nft" || return 1
     probe_table=1
     printf '\nКонтроль без стратегии\n'
-    probe_urls
+    probe_urls || baseline=1
     clear_probe
     while IFS= read -r section; do
         [ -n "$section" ] || continue
         printf '\nСекция %s\n' "$section"
-        if ! lua "$base/build.lua" probe "$build" "$release" "$section" "$devices"; then continue; fi
+        if ! lua "$base/build.lua" "$mode" "$build" "$release" "$section" "$devices"; then continue; fi
         printf '%s\n' "$(cat "$build/label")"
         if ! "$base/runner" validate "$build" > "$job/engine.log" 2>&1; then
             tail -n 12 "$job/engine.log"
@@ -259,18 +275,31 @@ test_profiles() {
         probe_pid=$!
         if wait_queue 339 && kill -0 "$probe_pid" 2>/dev/null && nft -f "$build/rules.nft"; then
             probe_table=1
-            probe_urls
+            if probe_urls && [ "$mode" = auto ]; then
+                awk -F '\t' -v id="$section" '$1 == id {print $2}' "$store/$release/catalog" >> "$job/passed"
+            fi
         else
             tail -n 12 "$job/engine.log"
         fi
         clear_probe
     done < "$job/jobs"
+    if [ "$mode" = auto ]; then
+        if [ "$baseline" = 0 ]; then
+            printf '\nОба адреса ответили без стратегии. Проверка не выявила необходимости в обходе.\n'
+        fi
+        if [ -s "$job/passed" ]; then
+            printf '\nПресеты, прошедшие обе проверки:\n'
+            cat "$job/passed"
+        else
+            printf '\nНи один пресет не прошёл обе проверки.\n'
+        fi
+    fi
 }
 
 case "${1:-}" in
     prepare) prepare "${2:-pinned}"; exit $? ;;
-    apply|runtime|test|update|daily) action="$1" ;;
-    *) fail "Используйте apply, runtime, update, test или daily."; exit 2 ;;
+    apply|runtime|test|auto|update|daily) action="$1" ;;
+    *) fail "Используйте apply, runtime, test, auto, update или daily."; exit 2 ;;
 esac
 exec 9>"$run/lock"
 case "$action" in
@@ -289,7 +318,7 @@ rc=0
 case "$action" in
     apply) apply latest || rc=1 ;;
     runtime) apply pinned || rc=1 ;;
-    test) test_profiles || rc=1 ;;
+    test|auto) test_profiles || rc=1 ;;
     update)
         refresh || rc=1
         refresh_lists || rc=1

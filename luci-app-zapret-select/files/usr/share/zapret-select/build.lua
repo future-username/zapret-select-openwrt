@@ -69,9 +69,11 @@ if mode == "jobs" then
     return
 end
 
-local probe = mode == "probe"
+local probe = mode == "probe" or mode == "auto"
 local s
-if probe and section ~= "" then
+if mode == "auto" and section ~= "" then
+    s = {source = "flowseal", preset = section, label = "АВТО", builtin = {"youtube", "discord"}}
+elseif probe and section ~= "" then
     s = uci:get_all(package, section)
     assert(s and s[".type"] == "strategy", "unknown strategy")
 elseif not probe then

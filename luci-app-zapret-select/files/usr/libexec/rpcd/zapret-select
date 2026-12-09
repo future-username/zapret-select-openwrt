@@ -6,7 +6,7 @@ store=/etc/zapret-select/flowseal
 
 case "$1" in
     list)
-        printf '%s\n' '{"status":{},"test":{},"update":{},"apply":{}}'
+        printf '%s\n' '{"status":{},"test":{},"auto":{},"update":{},"apply":{}}'
         ;;
     call)
         mkdir -p "$run" || exit 1
@@ -32,13 +32,13 @@ case "$1" in
                 json_close_object
                 if flock -n "$run/lock" true; then json_add_boolean busy 0; else json_add_boolean busy 1; fi
                 json_add_object logs
-                for action in apply runtime update test daily; do
+                for action in apply runtime update test auto daily; do
                     [ -f "$run/$action.log" ] || continue
                     json_add_string "$action" "$(tail -c 8192 "$run/$action.log")"
                 done
                 json_close_object
                 ;;
-            apply|test|update)
+            apply|test|auto|update)
                 if flock -n "$run/lock" true; then
                     "$base/ctl" "$2" </dev/null >/dev/null 2>&1 &
                     json_add_boolean accepted 1

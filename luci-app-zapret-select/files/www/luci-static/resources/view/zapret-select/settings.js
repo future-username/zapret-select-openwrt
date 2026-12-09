@@ -11,7 +11,8 @@ const status = rpc.declare({ object, method: 'status' });
 const actions = {
     apply: rpc.declare({ object, method: 'apply' }),
     update: rpc.declare({ object, method: 'update' }),
-    test: rpc.declare({ object, method: 'test' })
+    test: rpc.declare({ object, method: 'test' }),
+    auto: rpc.declare({ object, method: 'auto' })
 };
 
 const targetHint = 'По одному правилу на строку. Домен включает поддомены. Строки с # — комментарии.';
@@ -21,6 +22,7 @@ const logNames = {
     runtime: 'Обновление WAN',
     update: 'Импорт Flowseal и списков Forkop',
     test: 'Ручная проверка',
+    auto: 'Автоподбор для YouTube и Discord',
     daily: 'Ежедневный запуск'
 };
 
@@ -130,6 +132,7 @@ return view.extend({
                 'type': 'button',
                 'click': () => {
                     node.disabled = true;
+                    if (action === 'auto') logs.querySelector('[data-log="auto"]').open = true;
                     return actions[action]().then(reply => {
                         if (!reply.accepted) showError('Дождитесь окончания текущей операции.');
                         return status().then(refresh);
@@ -152,6 +155,7 @@ return view.extend({
             E('p', {}, [
                 button('update', 'Обновить стратегии и списки'), ' ',
                 button('test', 'Проверить стратегии'), ' ',
+                button('auto', 'АВТО · YouTube и Discord'), ' ',
                 button('apply', 'Запустить с сохранёнными настройками')
             ]),
             logs

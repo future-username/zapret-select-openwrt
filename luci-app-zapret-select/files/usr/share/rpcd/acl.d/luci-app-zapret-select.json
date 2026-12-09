@@ -6,7 +6,7 @@
       "uci": ["zapret_select"]
     },
     "write": {
-      "ubus": { "zapret-select": ["apply", "test", "update"] },
+      "ubus": { "zapret-select": ["apply", "test", "auto", "update"] },
       "uci": ["zapret_select"]
     }
   }
