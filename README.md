@@ -4,7 +4,7 @@
 
 ## Установка
 
-На роутере должны быть OpenWrt 25.12.x, LuCI с firewall4 и установленный zapret2 с бинарником `nfqws2` и комплектом Lua из той же версии. Используйте сборку zapret2 для архитектуры роутера. Для стратегий Flowseal 2.x нужны современные `--template`, `--import`, `--intercept=0` и Lua-действия. [Документация zapret2](https://github.com/bol-van/zapret2/blob/master/docs/manual.md)
+На роутере должны быть OpenWrt 25.12.x и LuCI с firewall4. При установке одной командой скрипт использует найденный `nfqws2` с Lua-библиотеками или устанавливает подходящий бинарник и Lua из официального релиза zapret2. [Документация zapret2](https://github.com/bol-van/zapret2/blob/master/docs/manual.md)
 
 Выполните на роутере по SSH от root:
 
@@ -12,7 +12,7 @@
 sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"$f\"" EXIT; wget -O "$f" https://raw.githubusercontent.com/future-username/zapret-select-openwrt/main/install.sh && sh "$f"'
 ```
 
-Установщик скачивает APK из последнего стабильного релиза, проверяет SHA-256 и вызывает `apk`. Для установки вручную можно скачать APK и `SHA256SUMS` со страницы [Releases](https://github.com/future-username/zapret-select-openwrt/releases/latest), скопировать их в `/tmp` роутера и выполнить:
+Установщик проверяет SHA-256 APK и архива движка. Движок из архива хранится в `/opt/zapret-select-engine` и запускается через Zapret Select. Для ручной установки понадобится отдельно установленный движок. Скачайте APK и `SHA256SUMS` со страницы [Releases](https://github.com/future-username/zapret-select-openwrt/releases/latest), скопируйте их в `/tmp` роутера и выполните:
 
 ```sh
 cd /tmp
