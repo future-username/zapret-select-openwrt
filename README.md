@@ -6,13 +6,17 @@
 
 На роутере должны быть OpenWrt 25.12.x, LuCI с firewall4 и установленный zapret2 с бинарником `nfqws2` и комплектом Lua из той же версии. Используйте сборку zapret2 для архитектуры роутера. Для стратегий Flowseal 2.x нужны современные `--template`, `--import`, `--intercept=0` и Lua-действия. [Документация zapret2](https://github.com/bol-van/zapret2/blob/master/docs/manual.md)
 
-Скачайте файл `luci-app-zapret-select-*.apk` и `SHA256SUMS` со страницы [Releases](https://github.com/future-username/zapret-select-openwrt/releases/latest) и скопируйте их в `/tmp` роутера. Выполните по SSH от root:
+Выполните на роутере по SSH от root:
+
+```sh
+sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"$f\"" EXIT; wget -O "$f" https://raw.githubusercontent.com/future-username/zapret-select-openwrt/main/install.sh && sh "$f"'
+```
+
+Установщик скачивает APK из последнего стабильного релиза, проверяет SHA-256 и вызывает `apk`. Для установки вручную можно скачать APK и `SHA256SUMS` со страницы [Releases](https://github.com/future-username/zapret-select-openwrt/releases/latest), скопировать их в `/tmp` роутера и выполнить:
 
 ```sh
 cd /tmp
-sha256sum -c SHA256SUMS
-apk update
-apk add --allow-untrusted ./luci-app-zapret-select-*.apk
+sha256sum -c SHA256SUMS && apk update && apk add --allow-untrusted ./luci-app-zapret-select-*.apk
 ```
 
 Пакет собран для архитектуры `noarch`. Параметр `--allow-untrusted` разрешает установку этого локального пакета из GitHub Releases. Менеджер пакетов установит зависимости из репозиториев OpenWrt. Изначально обработка выключена. Если штатная служба zapret уже перехватывает трафик через firewall, остановите её перед включением Zapret Select. В настройках firewall отключите программный и аппаратный flow offloading и примените изменения.
