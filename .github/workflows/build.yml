@@ -37,7 +37,7 @@ jobs:
           sed -e 's,https://git.openwrt.org/feed/,https://github.com/openwrt/,' \
               -e 's,https://git.openwrt.org/openwrt/,https://github.com/openwrt/,' feeds.conf.default > feeds.conf
           printf 'src-link zapret_select %s\n' "$GITHUB_WORKSPACE" >> feeds.conf
-          ./scripts/feeds update packages luci zapret_select
+          ./scripts/feeds update base packages luci zapret_select
           ./scripts/feeds install -p zapret_select luci-app-zapret-select
           cat > .config <<'EOF'
           # CONFIG_ALL is not set
