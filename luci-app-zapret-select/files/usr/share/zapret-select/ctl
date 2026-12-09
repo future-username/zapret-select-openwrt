@@ -328,7 +328,7 @@ case "${1:-}" in
 esac
 exec 9>"$run/lock"
 case "$action" in
-    apply|runtime) flock -w 2500 9 || exit 1 ;;
+    apply|runtime) flock 9 || exit 1 ;;
     *) if ! flock -n 9; then fail "Уже выполняется другая операция."; exit 1; fi ;;
 esac
 if [ "$action" = daily ] && [ "$(get daily || true)" = 0 ]; then exit 0; fi
